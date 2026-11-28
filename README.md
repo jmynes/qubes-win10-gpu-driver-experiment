@@ -18,6 +18,7 @@ previously written off as incapable of hosting a real WDDM adapter.
 > the desktop in system memory, which is exactly what its existing direct-grant path needs). So the
 > project's full thesis — dynamic resolution *and* native grant frame-path — is realized.
 
+
 ---
 
 ## The headline: the "impossible" verdict was wrong
@@ -36,9 +37,7 @@ host one. `problem 43` was two **newer-WDK-vs-older-OS build bugs**, both fixabl
    19045's `dxgkrnl` passes a *smaller* `OutputDataSize`, so the sample's
    `QueryAdapterInfo(DRIVERCAPS)` `OutputDataSize < sizeof(...)` guard rejects → adapter fails
    **before any VidPn DDI** (the exact observed signature). *Fix:* pin
-   `DXGKDDI_INTERFACE_VERSION=0xC004` (WDDM 2.7, this OS's `dxgkrnl` ABI) in the `.vcxproj`. This is
-   the kernel-mode analogue of the IddCx client-version gate (**F1**) the prior work had already
-   proven — but never applied to the kernel driver.
+   `DXGKDDI_INTERFACE_VERSION=0xC004` (WDDM 2.7, this OS's `dxgkrnl` ABI) in the `.vcxproj`.
 2. **Async-present TDR.** The sample's first present takes an async path that needs a hardware
    present-progress interrupt the emulated stdvga lacks → *"display driver stopped responding"*
    (`problem 43` after the first present). *Fix:* force synchronous present (`m_SynchExecution = TRUE`
@@ -48,6 +47,39 @@ Both stock and modified KMDOD failed identically *because both were built with t
 — a fact the prior verdict read as "it's the platform," when it was the toolchain.
 
 Full evidence, the live `QbLog` DDI traces, and every elimination: [`docs/findings.md`](docs/findings.md).
+
+---
+
+## IddCx also loads on this platform
+
+A user-mode IddCx indirect display driver is a second viable route. Load-tested on 2026-11-28
+(`pnputil /add-driver`, `devcon install`, then the device status and the UMDF operational log):
+
+| Guest | Driver | Result |
+|---|---|---|
+| Fresh Win10 22H2 (19045.2965), stock QWT 4.2.1, 2 vCPUs | [QWT-NG](https://github.com/arkenoi/qubes-win-idd-driver) 4.3.2 IddCx driver (WDK 22000) | **Loads** — `CM_PROB_NONE`, "Driver is running", monitor arrives |
+| same | `pkg-qv2` — MS-sample-based build from this repo, EWDK 28000 | **Loads** |
+| same | `pkg` — the LGIdd fork in `driver/`, EWDK 28000 | **Loads** |
+| same | `pkg-idds` — the unmodified MS sample | Does not install: its INF targets `NTamd64.10.0...22000`, so no model matches on Win10 |
+| `romhacking-hma-driver` (16 vCPUs, `groupsize 2`, KMDOD active) | `pkg-qv2` | **Loads** |
+
+So IddCx works with the stdvga, the EWDK 28000 kit, 16 vCPUs and `groupsize 2`, on the stock
+`IddCx.dll` / `IndirectKmd.sys` (10.0.19041.1).
+
+Caveats:
+
+- **Clean install state matters.** Early attempts on `romhacking-hma-driver` failed with device
+  problem **31** / UMDF host `0xD000000D`. The same binary loaded there once seven stale staged
+  packages (five `qubesidd`, one `iddsampledriver`, one `echo`), leftover test device nodes and
+  same-named DLLs in `drivers\UMDF` were removed. Which of those was responsible is not isolated.
+- The v143 + WDK-NuGet build has not been load-tested.
+- Only loading is tested here — not running the IddCx monitor as the guest's primary display, nor
+  capturing it with the gui-agent. QWT-NG ships that configuration on Win10 22H2 and reports
+  `DesktopImageInSystemMemory` true on IddCx + WARP, which would let the gui-agent's direct-grant
+  path work there as well.
+
+This repo's working driver is the KMDOD below; the IddCx sources in `driver/` and
+`driver-mssample/` are not developed further here.
 
 ---
 
@@ -120,8 +152,8 @@ qubes-win10-gpu-driver-experiment/
 │   ├── qb_escape.h                # shared UM<->KM escape struct
 │   ├── set-res.c                  # one-shot exact-resolution test tool (D3DKMTEscape)
 │   └── qb-resd.c                  # log-tailing resolution corrector daemon
-├── driver/                        # LGIdd IddCx fork — the ABANDONED route, kept as the reproduction
-├── driver-mssample/               # MS IddCx sample baseline (the IddCx-won't-load endpoint)
+├── driver/                        # LGIdd IddCx fork — loads, not developed further here
+├── driver-mssample/               # MS IddCx sample baseline for the IddCx route
 ├── toolchain/                     # Directory.Build.{props,targets} — WDK-NuGet glue (IddCx route)
 └── scripts/
     ├── deploy-to-guest.sh         # mgmtvm → guest byte-faithful file push over qrexec (base64-stdin)
@@ -138,8 +170,8 @@ guest over qrexec, build in the guest.
 ## Toolchain & dev loop
 
 The driver that actually builds + loads here needs the **EWDK 28000** (`WindowsKernelModeDriver10.0`
-toolset, mounted ISO) — *not* the v143 + WDK-NuGet path (that only compiles, and was for the
-abandoned IddCx route). The `um/` tools build with `cl` + the EWDK's UM SDK headers/libs.
+toolset, mounted ISO). The v143 + WDK-NuGet path compiles, but its output has not been load-tested.
+The `um/` tools build with `cl` + the EWDK's UM SDK headers/libs.
 
 - **Dev host:** the Qubes **mgmtvm** (AdminVM).
 - **Build/test guest:** a Win10 Pro 22H2 / 19045 qube with Qubes Windows Tools, `groupsize 2`, and
@@ -161,11 +193,11 @@ are documented in [`docs/install-and-debug.md`](docs/install-and-debug.md) and t
 
 | Milestone | What | State |
 |-----------|------|-------|
-| IddCx route | UMDF indirect display driver | **ABANDONED** — the UMDF host can't bind the IddCx class extension on this HVM (won't load); kept as `driver/` + `driver-mssample/` |
+| IddCx route | UMDF indirect display driver | **Loads** (see above); not developed further here — kept as `driver/` + `driver-mssample/` |
 | **KMDOD load** | kernel WDDM display-only miniport loads + starts + presents | **✅ DONE** — two build-bug fixes (DDI version pin + sync present) cleared `problem 43`; overturns the "FINAL VERDICT" |
 | **Dynamic resolution** | guest follows the dom0 window, above & below 1080p | **✅ DONE** |
 | **Panel-aware** | maximize *and* half-tile respect the xfce4-panel, stable | **✅ DONE** (user-confirmed) |
-| **M2-K** | native `XcGnttab` grant frame-path | **✅ ALREADY IN EFFECT** — the unmodified gui-agent grants the OS desktop surface directly (our software KMDOD makes `DesktopImageInSystemMemory` true); driver-side granting was an IddCx-only need |
+| **M2-K** | native `XcGnttab` grant frame-path | **✅ ALREADY IN EFFECT** — the unmodified gui-agent grants the OS desktop surface directly (our software KMDOD makes `DesktopImageInSystemMemory` true) |
 | Upstream | original GPL-2 driver + PR to `qubes-gui-agent-windows` | planned |
 
 > Note: [`docs/plan.md`](docs/plan.md) predates this and is written around the IddCx route; treat

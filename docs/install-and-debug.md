@@ -220,7 +220,7 @@ The hardware ID is **only** `Root\MttVDD`. Do not pass the `; TODO: edit hw-id`
 comment text into `devcon` / the device node — parse off everything from the `;`
 onward.
 
-### (iv) Problem code 31 / `0xD000000D` = the IddCx version gate
+### (iv) Problem code 31 / `0xD000000D` — clean out earlier installs first
 
 After a successful bind, the device showed:
 
@@ -229,15 +229,22 @@ device problem code 31
 UMDF host load error 0xD000000D
 ```
 
-This is **not** a packaging bug — it is the **IddCx version gate**. The driver
-was built/gated against an IddCx version newer than the 1.4 framework that
-Windows 10 ships, so the client stub's `IddClientVersionHigherThanFramework`
-check rejects the load.
+The cause of this on the test guest was never isolated, but it is **not** the platform and
+not the build: the same binary loads on a fresh guest, and loaded on the original guest once
+earlier installs were cleaned out. Before installing an IddCx build:
 
-Full explanation and the fix (compile against 1.10 headers but set
-`IDDCX_MINIMUM_VERSION_REQUIRED = 4`, link the 1.4 `iddcxstub`, runtime-guard
-any >1.4 API):
-[**findings.md → F1**](findings.md#f1--windows-10-is-an-iddcx-14-ceiling).
+```
+devcon remove <hwid>                              # every earlier test device node
+pnputil /enum-drivers                             # find earlier qubesidd / iddsampledriver / echo packages
+pnputil /delete-driver oemNN.inf /uninstall /force
+del C:\Windows\System32\drivers\UMDF\<driver>.dll  # no same-named DLL left behind
+```
+
+Also make sure the INF keeps `UmdfExtensions=IddCx0102` and that its `[Manufacturer]` models
+section matches the OS (`NT$ARCH$.10.0...22000` matches nothing on Win10). Microsoft's
+version rule still applies separately — the effective IddCx client version must not exceed the
+OS framework's (1.5 on Win10 2004..22H2); see
+[**findings.md → F1**](findings.md#f1--windows-10-is-an-iddcx-15-ceiling).
 
 ### (v) Test-signing must be ON
 

@@ -1,17 +1,14 @@
-# driver-mssample — IddCx feasibility endpoint (rebased on the MS sample)
+# driver-mssample — MS-sample IddCx baseline
 
 This is the Microsoft `IddSampleDriver` (Windows-driver-samples `video/IndirectDisplay`)
-rebranded to Qubes / `Root\QubesIdd`, used as the **minimal, known-good IddCx
-baseline** to isolate the load failure after the LGIdd fork (`../driver/`) wouldn't
-load. It compiles at IddCx 1.4 (`IDDCX_VERSION_MINOR` property = 4) so the
-version-gate theory could be tested directly.
+rebranded to Qubes / `Root\QubesIdd`, used as a **minimal IddCx baseline** next to the
+LGIdd fork (`../driver/`). It compiles at IddCx 1.4 (`IDDCX_VERSION_MINOR` property = 4).
 
-**Result: it does not load either.** See [`../docs/findings.md`](../docs/findings.md)
-(the "VERDICT" section): an `iddcxstub`-linked driver cannot load on the
-`romhacking-hma-driver` HVM at all — the UMDF host fails to bind the IddCx class
-extension on this emulated platform, independent of the driver. This file tree is
-kept as the reproduction + the endpoint of the IddCx investigation; the project
-pivots to a kernel-mode KMDOD.
+**It loads on Win10 22H2 (19045)**: its EWDK 28000 build comes up `CM_PROB_NONE` /
+"Driver is running" with monitors attached, on a fresh guest and on
+`romhacking-hma-driver`. Install onto a guest with no earlier IddCx packages or device
+nodes — see [`../docs/findings.md`](../docs/findings.md) ("IddCx loads on this HVM"). It
+is not developed further here; the repo's working driver is the KMDOD.
 
 Notes:
 - `Driver.cpp` carries temporary diagnostic instrumentation (`QLog` → the device's

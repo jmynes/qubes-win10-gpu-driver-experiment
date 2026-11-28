@@ -14,8 +14,8 @@ The authoritative glue lives in
 **Those files are the source of truth — this doc describes them; if they ever
 disagree, the files win.**
 
-For packaging, signing, install and the runtime version gate (problem code 31 /
-UMDF `0xD000000D`), see
+For packaging, signing, install and the problem code 31 / UMDF `0xD000000D`
+load failure, see
 [`install-and-debug.md`](./install-and-debug.md). For *why* Win10 caps at IddCx
 1.5 and why MttVDD is Win11-only, see [`findings.md`](./findings.md).
 
@@ -134,9 +134,9 @@ It must also define the version macros the include/link paths are built from
 > client built this way passes on a 1.5 (or lower) framework even though it was
 > compiled against 1.10 headers.
 >
-> We saw the failure mode empirically: linking the **1.10** `iddcxstub.lib`
-> embeds client = 1.10, and the driver fails to load on the 1.5 framework
-> (problem code 31 / UMDF host `0xD000000D`). Per-version stub swapping is an
+> Linking the **1.10** `iddcxstub.lib` embeds client = 1.10. (The problem code 31 /
+> UMDF host `0xD000000D` failure seen on the test guest was not shown to be this
+> gate — see `install-and-debug.md` (iv).) Per-version stub swapping is an
 > LGIdd-style build detail we observed, not a Microsoft-documented gate
 > mechanism — the documented gate is simply *effective client ≤ framework*. For
 > the Qubes Win10 driver, keep the linked stub / effective client version
@@ -294,5 +294,5 @@ and path forms above — the substance is the rows shown.)
 
 After a clean build, continue with packaging, INF token substitution, signing,
 and install — including the un-substituted `$UMDFVERSION$` gotcha and the
-runtime IddCx version gate (problem code 31 / `0xD000000D`) — in
+problem code 31 / `0xD000000D` load failure — in
 [`install-and-debug.md`](./install-and-debug.md).

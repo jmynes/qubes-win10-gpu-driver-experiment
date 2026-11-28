@@ -299,10 +299,10 @@ Install (root-enumerated, per CLAUDE.md): `pnputil /add-driver` only **stages** 
    sometimes refuses to enumerate without it) and the FP16 retry-without-flag fallback
    (cpp:161-170). **Validate by code-reading the lifecycle end-to-end before building**,
    then by the actual Device Manager check. This is the make-or-break.
-2. **Effective client version ≤ 1.5 on the real guest.** F1 says a 1.10 client → problem
-   code 31 / `0xD000000D`. We *believe* `iddcxstub 1.4` + `IDDCX_MINIMUM_VERSION_REQUIRED=4`
-   + runtime guards loads, but it must be re-confirmed for *this* fork (compile at 1.10,
-   link the 1.4 stub). First post-install check: it **loads** (no code 31).
+2. **Effective client version ≤ 1.5 on the real guest.** Keep `iddcxstub 1.4` +
+   `IDDCX_MINIMUM_VERSION_REQUIRED=4` + runtime guards (compile at 1.10, link the 1.4
+   stub). First post-install check: it **loads** — install onto a guest with no earlier
+   IddCx packages or device nodes (see `install-and-debug.md` (iv)).
 3. **The strip compiles cleanly under v143 without LGMP/KVMFR/vendor.** `LGMP_Q_FRAME_LEN`,
    `KVMFR_*`, and `D12FrameFormat` thread through headers (`CIndirectDeviceContext.h`,
    the now-dropped pool files). Risk: a residual include/type from a KEEP file still

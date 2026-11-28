@@ -85,16 +85,16 @@ Sibling docs:
 > work. This is exactly why capping to a **2-LP group** (`groupsize 2` / ≤2 vCPUs) cures it
 > and no per-process affinity can. (Manifest providers show it's the 16-LP *hotspot*;
 > proving the precise data race vs. lock-serialization bug would need a live KD, which is
-> blocked here — see route 3 of the old verdict.)
+> unavailable here — see "Platform constraints" at the end of this file.)
 > (Distinct bug from the vchan-under-load **freeze** that M2-K's native grant path
 > partially mitigates — neither fixes the other.)
 
 ---
 
-## ✅ BREAKTHROUGH (2026-06-20) — a custom WDDM display-only driver **DOES** work here; the "FINAL VERDICT" is OVERTURNED
+## ✅ BREAKTHROUGH (2026-06-20) — a custom WDDM display-only driver **DOES** work here
 
-The earlier "⛔ FINAL VERDICT" (further down) concluded a custom WDDM display
-driver is **not achievable** on this Qubes/Xen Win10 HVM. **That is wrong.** On a
+An earlier conclusion held that a custom WDDM display driver is **not achievable**
+on this Qubes/Xen Win10 HVM. **That is wrong.** On a
 fresh clone (`romhacking-hma-driver-clone2`, Win10 19045.7417) the KMDOD now:
 
 - **loads, runs DriverEntry/AddDevice/StartDevice**, passes **QueryAdapterInfo/DRIVERCAPS**,
@@ -113,8 +113,7 @@ The inbox **`BasicDisplay.sys` (10.0.19041.3636) + `BasicRender.sys` are themsel
 WDDM kernel display-only miniport, and they run fine on this exact QEMU stdvga**
 (`PCI\VEN_1234&DEV_1111`). So the platform *does* host display-only WDDM adapters. The
 prior `problem=43` was **not** a platform rejection — it was two newer-WDK-vs-older-OS
-bugs, both in the same class as the IddCx **F1** version-gate (which was never applied to
-the KMDOD). The stock *and* modified KMDOD failed identically **because both were built
+bugs. The stock *and* modified KMDOD failed identically **because both were built
 with the same too-new EWDK 28000**.
 
 ### Root cause #1 — DDI/struct version mismatch → `DRIVERCAPS` size check rejects the adapter
@@ -140,8 +139,7 @@ DXGKDDI_INTERFACE_VERSION=0xC004      ;# = DXGKDDI_INTERFACE_VERSION_WDDM2_7, th
 predefine **wins** and every version-guarded struct (esp. `DXGK_DRIVERCAPS`) compiles at the
 exact layout Win10 passes → the size check passes, the adapter starts. (Numeric values from
 the 26100/28000 `d3dukmdt.h`: `WDDM1_3=0x4002`, `WDDM2_0=0x5023`, `WDDM2_7=0xC004`,
-`WDDM3_0=0xF003`, `WDDM3_2=0x11007`.) This is the kernel-mode analogue of the IddCx F1
-client-version gate — same disease, same cure.
+`WDDM3_0=0xF003`, `WDDM3_2=0x11007`.)
 
 ### Root cause #2 — async present path needs a HW present-progress interrupt the stdvga lacks → TDR
 
@@ -288,15 +286,16 @@ the desktop frame straight to dom0. Proof chain from `gui-agent/capture.c`:
   and `assert(framebuffer == frame.rect.pBits)` — it **grants the OS desktop surface itself** to dom0
   over the qubes-gui vchan, dirty-rect aware (`GetFrameDirtyRects`), no emulated-GUI hop, no extra copy.
 
-That **is** M2-K's goal. The driver-side M2-K (driver allocates + grants its *own* primary) was an
-**IddCx-specific** need: for an IddCx driver the acquired frame is a **GPU texture not in system
-memory**, so `DesktopImageInSystemMemory` is false, the gui-agent hits `goto fail`, and the driver has
-to copy each frame to a CPU buffer and grant it (the F3 design). Our **software KMDOD** (no GPU → WARP
-→ desktop stays in system RAM) makes `DesktopImageInSystemMemory` true, so the gui-agent's *existing*
-direct-grant path just works — strictly simpler than driver-side granting. Our `PresentDisplayOnly`
-copy into the KMDOD primary is then a write-only sink that just satisfies the WDDM present contract;
-the dom0 frame path uses the DXGI desktop surface, not our primary. **The project's full thesis
-(dynamic resolution + native grant frame-path) is realized.**
+That **is** M2-K's goal. Our **software KMDOD** (no GPU → WARP → desktop stays in system RAM) makes
+`DesktopImageInSystemMemory` true, so the gui-agent's *existing* direct-grant path just works, with
+no driver-side granting. Our `PresentDisplayOnly` copy into the KMDOD primary is then a write-only
+sink that just satisfies the WDDM present contract; the dom0 frame path uses the DXGI desktop
+surface, not our primary. **The project's full thesis (dynamic resolution + native grant frame-path)
+is realized.**
+
+(Whether the same holds with an IddCx monitor as the display is not measured here. The QWT-NG
+project reports `DesktopImageInSystemMemory` true on IddCx + WARP on Win10 19045, in which case the
+driver-side copy-and-grant design in F3 would not be needed on that route either.)
 
 ### Remaining work
 
@@ -314,58 +313,53 @@ the dom0 frame path uses the DXGI desktop surface, not our primary. **The projec
 
 ---
 
-## ⚠️ VERDICT (2026-06) — IddCx cannot load on this HVM; supersedes F1/F4
+## IddCx loads on this HVM
 
-After taking the IddCx fork all the way to a clean build + correct install, **the
-driver will not LOAD on this Qubes HVM, and the cause is fundamental to IddCx on
-this emulated platform — not anything fixable in the driver.** This supersedes the
-theories in **F1** ("version gate") and **F4** ("LGIdd is Win10-proven"), both
-disproven by experiment.
+A UMDF IddCx indirect display driver loads on this platform. Load test, 2026-11-28
+(`pnputil /add-driver`, `devcon install`, then `devcon status` and the
+`Microsoft-Windows-DriverFrameworks-UserMode/Operational` log):
 
-### Every driver-side hypothesis was eliminated
+| Guest | Driver | Result |
+|---|---|---|
+| `win10-qwt-ng-testing` — fresh Win10 22H2 (19045.2965), stock QWT 4.2.1, test-signing on, 2 vCPUs | QWT-NG 4.3.2 IddCx driver (MS sample base, WDK 22000, INF `NTamd64.10.0...19041`) | **Loads** — `ROOT\DISPLAY\0000` `CM_PROB_NONE`, "Driver is running", monitor `DISPLAY\QBS0001` arrives |
+| same | `C:\dev\pkg-qv2` — MS-sample-based `QubesIdd.dll`, EWDK 28000, built 2026-06-20 | **Loads** — UMDF event 2006 "successfully loaded the driver", `iddcx.dll` mapped by the host |
+| same | `C:\dev\pkg` — LGIdd fork `QubesIdd.dll`, EWDK 28000, built 2026-06-20 | **Loads** — monitor `DISPLAY\QBS1DDD` arrives |
+| same | `C:\dev\pkg-idds` — unmodified MS sample | Does not install (`devcon` rc=2): the INF's models section is `NTamd64.10.0...22000`, which does not match Win10 |
+| `romhacking-hma-driver` — 16 vCPUs, `groupsize 2`, KMDOD active | `C:\dev\pkg-qv2` | **Loads** — and its monitors attach to the desktop as extra screens |
 
-| Hypothesis | Verdict |
-|---|---|
-| v143 + WDK-NuGet "not a real driver build" | **No** — built with the real `WindowsUserModeDriver10.0` toolset (EWDK 28000); still fails. |
-| IddCx version gate (client > OS 1.5) | **No** — the MS sample at IddCx **1.4** fails identically to LGIdd at 1.10. |
-| The `IddCx0102` extension declaration | **No** — fails with `UmdfExtensions` removed too. |
-| Dynamic CRT | **No** — static-CRT LGIdd build failed; dynamic-UCRT MS build failed. |
-| Missing DLL dependency | **No** — `dumpbin`: all deps Win10-present; PE subsystem 10.00. |
-| Test-signing / publisher trust | **No** — testsigning on, cert in Root+TrustedPublisher, DLL sig Valid. |
-| Missing GPU / render adapter | **No** — Basic *Render* Driver + DxgKrnl + IndirectKmd all healthy/running. |
-| INF settings (class/filter/extension) | **No** — fails with a minimal echo-style INF. |
+So the stdvga, the EWDK 28000 kit, 16 vCPUs and `groupsize 2` are all compatible with IddCx, on
+the stock `IddCx.dll` / `IndirectKmd.sys` 10.0.19041.1.
 
-### The decisive experiment
+### The problem-31 failure seen during M0
 
-The MS `IddSampleDriver` DLL (`iddcxstub`-linked) and the WDK `echo` UMDF2 DLL
-(no IddCx), installed with the **identical minimal INF** (Class=System, no
-`UmdfExtensions`, no `IndirectKmd`, explicit `AddService=WUDFRd`):
+The first IddCx attempts on `romhacking-hma-driver` failed with device problem **31** / UMDF host
+`0xD000000D`, across the LGIdd fork and the MS-sample-based build. The cause is **not isolated**.
+What is known:
 
-```
-ROOT\SYSTEM\0001   echo DLL    problem=0    (loads, runs)
-ROOT\SYSTEM\0002   IddCx DLL   problem=31   (2007 / 0xD000000D)
-```
+- The same `pkg-qv2` binary that failed then loads on that guest now.
+- Before it loaded, the guest was cleaned in one step: seven staged driver packages removed
+  (five `qubesidd.inf`, one `iddsampledriver.inf`, one `echo.inf`), the leftover root-enumerated
+  test device nodes removed, and `QubesIdd.dll` / `IddSampleDriver.dll` deleted from
+  `drivers\UMDF`. Accumulated install state is therefore the leading suspect; which piece is
+  unproven.
+- An `iddcxstub`-linked DLL installed with an INF that has no `UmdfExtensions=IddCx0102` cannot be
+  expected to bind the class extension, so a failure in that configuration says nothing about the
+  platform.
 
-The **only** difference is the `iddcxstub` linkage. A custom-built, test-signed
-UMDF driver loads fine here — *unless* it links IddCx. The UMDF host fails to bind
-the IddCx class extension during host setup, **before it even loads `IddCx.dll`**
-(loader snaps under cdb attached via IFEO show the host loads its framework DLLs
-then `NtTerminateProcess`-exits without ever mapping `IddCx.dll`; `IddCx.dll`
-itself loads fine standalone). The exact internal reason is in Microsoft's
-WUDFx/IddCx code (no public PDBs), but it is not needed: no driver-side change can
-fix a host-side extension-binding failure.
+Practical rule: before installing an IddCx build, remove earlier device nodes
+(`devcon remove <hwid>`), delete earlier staged packages (`pnputil /delete-driver oemNN.inf
+/uninstall /force`), and make sure no same-named DLL is left in `drivers\UMDF`.
 
-### Consequence — pivot to KMDOD
+### Not yet tested
 
-IddCx is a dead end on `romhacking-hma-driver` as configured. The project pivots
-to the documented Plan B: a **kernel-mode own-framebuffer KMDOD** (WDDM
-display-only miniport that allocates its primary in grant-shareable system RAM).
-The frame-path / grant / dynamic-resolution design (F3 + the integration design in
-[`plan.md`](plan.md)) carries over unchanged.
+- The v143 + WDK-NuGet build (`C:\dev\QubesIdd\x64\Release`).
+- Running the IddCx monitor as the guest's sole/primary display, and capturing it with the
+  gui-agent. An IddCx monitor arrives connected; on the fresh guest it was not checked whether it
+  joined the desktop, on `romhacking-hma-driver` it extended it.
 
 ### Toolchain note (what actually builds drivers here)
 
-The v143 + WDK-NuGet path *compiles* drivers but the real driver build needs the
+The v143 + WDK-NuGet path *compiles* drivers; the builds shown to load were made with the
 **EWDK** (Enterprise WDK 28000 ISO, mounted at `D:`; build via
 `D:\BuildEnv\SetupBuildEnv.cmd` then
 `msbuild /p:PlatformToolset=WindowsUserModeDriver10.0 /p:WindowsTargetPlatformVersion=10.0.28000.0`).
@@ -383,7 +377,8 @@ for the older Windows 10 18362 / 18363 (19H1 / 19H2). IddCx 1.5 is itself a
 Windows 10 version (first shipped in Win10 2004); it is **not** Windows 11 only.
 The first Windows-11-only IddCx version is **1.8** (Win11 21H2, build 22000). A
 driver whose effective load-time client version resolves higher than the OS
-framework version (1.5 on this guest) will not load on Windows 10.
+framework version (1.5 on this guest) is documented by Microsoft not to load on
+Windows 10.
 
 ### Version -> OS table
 
@@ -410,21 +405,12 @@ C:\Windows\System32\drivers\IndirectKmd.sys   ->   version 10.0.19041.1
 The `19041` confirms the 2004 servicing branch, which per Microsoft ships IddCx
 **1.5**. Note this version string identifies the servicing branch only; it does
 **not** by itself prove a particular IddCx API level, so it is not evidence of
-"1.4". The real proof point is the load failure below.
+"1.4".
 
-A driver built against the IddCx **1.10** headers *and with effective client
-version 1.10* fails to load on this guest. Device Manager shows:
-
-```
-device problem code 31
-UMDF host load error 0xD000000D
-```
-
-The load fails because the client version (1.10) is newer than the OS framework
-version (1.5): the load-time gate requires the driver's effective client version
-to be `<=` the OS IddCx framework version. Captured via the UMDF operational log
-(see [`install-and-debug.md`](install-and-debug.md) for the `wevtutil` /
-`devcon restart` capture procedure).
+The version gate itself was **not demonstrated on this guest**: the problem-31 /
+`0xD000000D` failures seen during M0 occurred with a 1.4 client as well as a 1.10 one, and
+are covered under "IddCx loads on this HVM" above. Treat the pattern below as Microsoft's
+documented practice for targeting an older framework, not as a fix for that failure.
 
 ### Consequence — the robust pattern
 
@@ -441,10 +427,9 @@ LGIdd pattern:
    must be `<=` the OS framework version. APIs newer than the minimum are reached
    at runtime via `IDD_IS_FUNCTION_AVAILABLE` / `IDD_IS_FIELD_AVAILABLE` — keep
    the effective client version `<= 1.5` for this Win10 guest.
-4. Empirically, the linked `iddcxstub.lib` embeds a client version: we observed
-   that linking the **1.10** stub embedded client = 1.10 and the driver then
-   failed on the 1.5 framework. This is an LGIdd-style build detail we found by
-   experiment — it is **not** Microsoft-documented as the gate. To stay within
+4. The linked `iddcxstub.lib` embeds a client version (the 1.10 stub embeds
+   client = 1.10). This is an LGIdd-style build detail — it is **not**
+   Microsoft-documented as the gate. To stay within
    the Win10 ceiling, link a stub whose embedded client version is `<= 1.5`:
 
    ```
@@ -454,8 +439,7 @@ LGIdd pattern:
 5. **Runtime-guard** any API newer than the effective client version with
    `IDD_IS_FUNCTION_AVAILABLE` / `IDD_IS_FIELD_AVAILABLE` before using it.
 
-Keeping the effective client version `<= 1.5` is the configuration confirmed to
-load on Windows 10.
+Which stub version the EWDK builds that load (above) actually linked has not been checked.
 
 ---
 
@@ -476,11 +460,12 @@ introduced in **IddCx 1.10** (not 1.6 — 1.6 only added
 - Building MttVDD against the Win10-compatible headers (without the 1.10 Mode2 /
   HDR types) yields a compile that **exceeds 100 errors**
   (`error count exceeds 100`) — those types simply don't exist below 1.10.
-- Building it against IddCx **1.10** so it compiles produces a driver that, by
-  F1, **will not load on Win10**: 1.10 > the Win10 framework version 1.5, so the
-  load-time gate rejects it.
+- Building it against IddCx **1.10** so it compiles produces a driver that
+  *requires* 1.10 types at runtime, which the Win10 framework (1.5) does not
+  provide.
 
-There is no version of MttVDD that both compiles and loads on Windows 10. The
+MttVDD was not load-tested on Windows 10 here; it was dropped on the compile
+evidence. The
 skeleton was still useful for M0 (it built to `MttVDD.dll`, 746 KB, proving the
 toolchain), but it is not the fork base.
 
@@ -549,9 +534,8 @@ primary).
 ## F4 — Fork base = LGIdd
 
 **Decision.** Fork `gnif/LookingGlass`, subtree `idd/LGIdd/` (GPL-2.0-or-later).
-Rationale: it is **Win10-proven**, loads under the F1 pattern (effective client
-version `<= 1.5`),
-and it **already solves the per-frame copy-out** (F3). LGIdd is the architecture
+Rationale: it targets Win10, its EWDK build **loads on Win10 19045** (see "IddCx loads
+on this HVM"), and it **already solves the per-frame copy-out** (F3). LGIdd is the architecture
 reference *and* the code base; MttVDD (F2) is not viable.
 
 ### Rip out
@@ -597,9 +581,10 @@ debug: [`install-and-debug.md`](install-and-debug.md).
 
 ## KMDOD pivot — feasibility gate = GO
 
-After the VERDICT (IddCx is blocked here), the project pivoted to a **kernel-mode
-display-only WDDM miniport (KMDOD)** with its own framebuffer. The feasibility gate
-— which the IddCx effort never had — **passed.**
+After the IddCx builds failed to load on `romhacking-hma-driver` (problem 31, cause not
+isolated — see "IddCx loads on this HVM"), the project moved to a **kernel-mode
+display-only WDDM miniport (KMDOD)** with its own framebuffer. Its feasibility gate
+**passed.**
 
 ### Result
 
@@ -615,9 +600,8 @@ After fixing one real bug (below), the KMDOD **loads, runs `DriverEntry`,
 `AddDevice`, and `StartDevice` — including `DxgkCbAcquirePostDisplayOwnership`
 succeeding (so this HVM *does* expose a POST framebuffer)** — reaching device
 problem code **43** (`CM_PROB_FAILED_POST_START`: a *later* display DDI fails
-post-start; opaque in the event logs, status 0). This is categorically further
-than IddCx (which never loaded at all). **The WDDM display-only model is viable on
-this HVM.**
+post-start; opaque in the event logs, status 0). **The WDDM display-only model is
+viable on this HVM.**
 
 ### The MS KMDOD sample bug (`ExAllocatePool2` vs `POOL_TYPE`)
 
@@ -644,46 +628,18 @@ dynamic-resolution design (M4-K) carry over unchanged.
 
 ---
 
-## ⛔ FINAL VERDICT — a custom WDDM display driver is NOT achievable on this Qubes/Xen Win10 HVM
+## Platform constraints
 
-> **🚫 SUPERSEDED / WRONG (2026-06-20).** This verdict is **overturned** — see
-> "✅ BREAKTHROUGH" at the top of this file. Route #2 (KMDOD) **works**: the
-> `problem=43` was *not* a platform rejection but two newer-WDK-vs-older-OS build
-> bugs (a `DXGK_DRIVERCAPS` struct-size mismatch and an async-present TDR), both
-> now fixed; the KMDOD is the live active 1920×1080 display on the test clone. The
-> error below was concluding "platform wall" while overlooking that the inbox
-> `BasicDisplay.sys` is itself a working WDDM display-only miniport on the same
-> stdvga, and never applying the IddCx **F1** version-gate lesson to the kernel
-> driver. Kept for the record (routes #1/#3/#4 analysis is still accurate).
+Two limits of this Qubes/Xen build that shaped the work and still hold.
 
-After exhaustive investigation, **all four viable routes are walled off by the platform**, not by our code:
-
-### 1. IddCx (user-mode indirect display) — won't load
-The UMDF host cannot bind the IddCx class extension on this emulated HVM. Any
-`iddcxstub`-linked driver fails (device problem **31** / host `0xD000000D`) while a
-non-IddCx UMDF driver loads with the identical INF. Toolchain/version/CRT/signing/
-INF/render-adapter all eliminated. (See the earlier VERDICT section.)
-
-### 2. KMDOD (kernel display-only, on the QEMU stdvga) — adapter silently rejected
-The KMDOD **loads, runs DriverEntry, AddDevice, StartDevice, QueryChildRelations,
-QueryAdapterInfo** — all succeed — and then **dxgkrnl silently rejects the adapter**:
-device problem **43** (`CM_PROB_FAILED_POST_START`), **Problem Status `0x0`**, *before
-any VidPn DDI is called*. Confirmed via Kernel-PnP + dxgkrnl ETW (the dxgkrnl trace is
-34k unformatted profiler/vsync events — no readable rejection reason). Crucially, the
-**stock, unmodified Microsoft `video/KMDOD` sample fails identically** — so this is the
-platform, not our driver. Root: the **stdvga (`VEN_1234&DEV_1111`) is a plain VGA
-device, not a GPU**; Windows hosts only the inbox Basic Display Adapter on it and
-rejects a real WDDM adapter. (Removing the leftover IddCx adapter, ruling out the mode
-list, and the `ExAllocatePoolZero` fix were all done; none changes the rejection.)
-
-### 3. Live kernel debugging (to see *why* dxgkrnl rejects it) — no transport
+### Live kernel debugging — no transport
 - `tcp` serial → **libxl refuses to build the domain**.
 - `pty` serial → starts, but the pty is in the **stubdomain**; reaching a WinDbg means a
   fragile stubdom→`xl console`→socat→cross-qube→pipe multi-hop.
 - KDNET → the only NIC is **RTL8139** (not KDNET-capable) and the Xen device-model
   offers no KDNET-supported NIC.
 
-### 4. A different virtual GPU (qxl / virtio-gpu) — not offered by libxl
+### A different virtual GPU (qxl / virtio-gpu) — not offered by libxl
 Qubes exposes a first-class `video-model` feature, but this Xen/libxl only supports
 `stdvga`/`cirrus`/`none`:
 - `qvm-features <vm> video-model qxl` → domain fails to build (qxl requires SPICE,
@@ -691,19 +647,10 @@ Qubes exposes a first-class `video-model` feature, but this Xen/libxl only suppo
 - `qvm-features <vm> video-model virtio` → `unsupported configuration: video type
   virtio is not supported by libxl`.
 
-### Root cause + unblock condition
-The platform gives Windows **only a basic VGA device**, on which Windows will not host a
-real WDDM adapter — and the two ways out (a true virtual GPU, or live KD to engineer
-around the rejection) are **both unavailable in this Qubes/Xen build**. The unblock
-condition is upstream: **virtio-gpu support in Xen/libxl** (the 2025 patch series) →
-then `viogpudo` (the proven virtio-gpu WDDM display-only driver) + a `XcGnttab` grant
-path becomes viable, and the entire frame-path/dynamic-resolution design in
-[`plan.md`](plan.md) carries straight over. **Until then, the agent's existing
-DXGI-capture-of-BasicDisplay path is the only workable approach**, and that upstream
-`TODO: custom WDDM driver` stays blocked for a concrete, documented reason.
+Neither blocks a display driver: both the KMDOD and IddCx run on the stdvga. A render-capable
+virtual GPU (virtio-gpu in Xen/libxl, then `viogpudo`) would matter for the separate WARP
+`>2`-vCPU corruption, not for display.
 
-### What this effort produced (durable value)
+### Tooling this effort produced
 A working EWDK driver build/sign/deploy pipeline over qrexec; a kernel registry-logging
-tracer (`QbLog`) and an ETW-capture harness for headless WDDM debugging; the precise
-failure signature of every route; and a concrete spec of what a future Qubes Win10
-display driver needs (a virtio-gpu-capable Xen + `viogpudo` + the grant path).
+tracer (`QbLog`) and an ETW-capture harness for headless WDDM debugging.
